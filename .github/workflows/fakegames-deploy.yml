@@ -1,0 +1,45 @@
+# Copy this file into a game repository as .github/workflows/fakegames-deploy.yml
+#
+# On every push to main it calls the FakeGames server, which runs `git pull`
+# in that game's folder (plus the game's "build" command and a restart of its
+# "start" process, if game-config.json has them).
+#
+# One-time setup in the game repository (Settings > Secrets and variables > Actions):
+#   Secret    FAKEGAMES_WEBHOOK_SECRET  the same value as WEBHOOK_SECRET in the server's .env
+#   Variable  FAKEGAMES_WEBHOOK_URL     https://<your-domain>/api/webhook
+
+name: Deploy to FakeGames
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: fakegames-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Ask the server to pull
+        env:
+          WEBHOOK_URL: ${{ vars.FAKEGAMES_WEBHOOK_URL }}
+          WEBHOOK_SECRET: ${{ secrets.FAKEGAMES_WEBHOOK_SECRET }}
+        run: |
+          if [ -z "$WEBHOOK_URL" ] || [ -z "$WEBHOOK_SECRET" ]; then
+            echo "::error::Set the FAKEGAMES_WEBHOOK_URL variable and the FAKEGAMES_WEBHOOK_SECRET secret for this repository."
+            exit 1
+          fi
+          body=$(jq -nc --arg repo "$GITHUB_REPOSITORY" --arg ref "$GITHUB_REF" --arg sha "$GITHUB_SHA" \
+            '{ref: $ref, after: $sha, repository: {full_name: $repo}}')
+          signature="sha256=$(printf '%s' "$body" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" | awk '{print $NF}')"
+          curl --fail-with-body --silent --show-error --max-time 900 \
+            -X POST "$WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            -H "X-GitHub-Event: push" \
+            -H "X-Hub-Signature-256: $signature" \
+            --data "$body"
+          echo

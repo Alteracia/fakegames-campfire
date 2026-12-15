@@ -1,0 +1,23 @@
+{
+  "name": "campfire",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "playwright test"
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.19.3",
+    "three": "~0.182.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.57.0",
+    "@types/three": "~0.182.0",
+    "prettier": "^3.10.3",
+    "typescript": "~5.9.3",
+    "vite": "^6.4.1",
+    "vite-plugin-singlefile": "^2.3.4"
+  }
+}
