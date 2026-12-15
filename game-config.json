@@ -3,5 +3,6 @@
 	"description": "Browser relax interactive",
 	"version": "1.0.0",
 	"run": "on_screen",
+	"build": "npm ci --include=dev && npm run build",
 	"display": { "width": 1024, "height": 800, "scale": "fit" }
 }
