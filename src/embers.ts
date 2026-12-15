@@ -69,7 +69,7 @@ export class Embers {
     scene.add(this.mesh)
   }
   fracture(log: Log) {
-    const {piece,survivors}=this.hearth.fracture(log)
+    const { piece, survivors } = this.hearth.fracture(log)
     this.pieces.push(piece)
     return survivors
   }

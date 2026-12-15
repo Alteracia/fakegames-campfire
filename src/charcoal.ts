@@ -33,26 +33,26 @@ class Cell {
   }
 }
 
-    const perimeter = [
-      [0, 0],
-      [0, 1],
-      [0, 2],
-      [1, 2],
-      [2, 2],
-      [2, 1],
-      [2, 0],
-      [1, 0],
-    ]
+const perimeter = [
+  [0, 0],
+  [0, 1],
+  [0, 2],
+  [1, 2],
+  [2, 2],
+  [2, 1],
+  [2, 0],
+  [1, 0],
+]
 
 export class Surface {
   ignition = 0
   conversion = 0
   loss = 0
-  breakIndex=-1
-  private settleTime=0
-  readonly sourceLength:number
-  private originX=0
-  readonly sections:{start:number;end:number;strength:number}[]
+  breakIndex = -1
+  private settleTime = 0
+  readonly sourceLength: number
+  private originX = 0
+  readonly sections: { start: number; end: number; strength: number }[]
   starter = false
   geometry = new T.BufferGeometry()
   cells: Cell[] = []
@@ -69,72 +69,75 @@ export class Surface {
     private radius: number,
     seed: number,
     split: boolean,
-    from?: {parent:Surface; first:number; end:number; offset:number}
+    from?: { parent: Surface; first: number; end: number; offset: number },
   ) {
-    if(from){
+    if (from) {
       // Transfer complete rings, preserving their heat, cracks and original
       // texture coordinates. Corners are shared across adjacent rings.
-      const {parent,first,end,offset}=from
-      const begin=parent.sections[first].start
-      const finish=parent.sections[end-1].end
-      this.bands=finish-begin
-      this.sides=parent.sides
-      this.sourceLength=parent.sourceLength
-      this.originX=parent.originX+offset
-      this.sections=parent.sections.slice(first,end).map(s=>({...s,start:s.start-begin,end:s.end-begin}))
-      this.starter=parent.starter
-      this.ignition=parent.ignition
-      this.cells=parent.cells.slice(begin*this.sides,finish*this.sides)
-      for(const [index,c] of this.cells.entries()){
-        c.index=index
-        c.center.x-=offset
-        c.corners=c.corners.map(p=>new V(p.x-offset,p.y,p.z))
+      const { parent, first, end, offset } = from
+      const begin = parent.sections[first].start
+      const finish = parent.sections[end - 1].end
+      this.bands = finish - begin
+      this.sides = parent.sides
+      this.sourceLength = parent.sourceLength
+      this.originX = parent.originX + offset
+      this.sections = parent.sections
+        .slice(first, end)
+        .map((s) => ({ ...s, start: s.start - begin, end: s.end - begin }))
+      this.starter = parent.starter
+      this.ignition = parent.ignition
+      this.cells = parent.cells.slice(begin * this.sides, finish * this.sides)
+      for (const [index, c] of this.cells.entries()) {
+        c.index = index
+        c.center.x -= offset
+        c.corners = c.corners.map((p) => new V(p.x - offset, p.y, p.z))
       }
-      this.emitters=parent.emitters.filter(c=>this.cells.includes(c))
-      this.settleTime=1.2
+      this.emitters = parent.emitters.filter((c) => this.cells.includes(c))
+      this.settleTime = 1.2
       this.measure(0)
-    }else{
+    } else {
       const cellSize = split ? Math.max(0.085, radius * 0.81) : Math.max(0.093, radius * 0.58)
-      this.bands=Math.max(6, Math.round(length / cellSize))
-      this.sides=split ? 8 : Math.max(10, Math.round((6.28 * radius) / cellSize))
-      this.sourceLength=length
-      this.grow(length,radius,seed,split,cellSize)
-      const count=Math.ceil(length/.32)
-      this.sections=Array.from({length:count},(_,i)=>({
-        start:Math.round(i*this.bands/count),end:Math.round((i+1)*this.bands/count),
-        strength:.605+.061*Math.sin(seed*5.27+i*2.35)
+      this.bands = Math.max(6, Math.round(length / cellSize))
+      this.sides = split ? 8 : Math.max(10, Math.round((6.28 * radius) / cellSize))
+      this.sourceLength = length
+      this.grow(length, radius, seed, split, cellSize)
+      const count = Math.ceil(length / 0.32)
+      this.sections = Array.from({ length: count }, (_, i) => ({
+        start: Math.round((i * this.bands) / count),
+        end: Math.round(((i + 1) * this.bands) / count),
+        strength: 0.605 + 0.061 * Math.sin(seed * 5.27 + i * 2.35),
       }))
     }
     const indices: number[] = [],
       uv: number[] = [],
       edge: number[] = []
-    for(const cell of this.cells){
-        const {corners}=cell
-        const k=cell.index*17
-        const j=cell.index%this.sides
-        for (let m = 0; m < 8; m++) {
-          const next = (m + 1) % 8
-          indices.push(
-            k + 8,
-            k + m,
-            k + next,
-            k + m,
-            k + 9 + m,
-            k + next,
-            k + next,
-            k + 9 + m,
-            k + 9 + next,
-          )
-        }
-        // The deep core closes the gaps between blocks, including the end grain.
-        for (let m = 1; m < 7; m++) indices.push(k + 9, k + 9 + m, k + 10 + m)
-        for (let m = 0; m < 17; m++) {
-          const [a, b] = m === 8 ? [1, 1] : perimeter[m % 9]
-          const coord = m === 8 ? cell.center : corners[m % 9]
-          uv.push((coord.x+this.originX) / this.sourceLength + 0.5, (j + b * 0.5) / this.sides)
-          edge.push(Math.abs(b - 1), Math.abs(a - 1), m >= 9 ? 1 : 0)
-        }
+    for (const cell of this.cells) {
+      const { corners } = cell
+      const k = cell.index * 17
+      const j = cell.index % this.sides
+      for (let m = 0; m < 8; m++) {
+        const next = (m + 1) % 8
+        indices.push(
+          k + 8,
+          k + m,
+          k + next,
+          k + m,
+          k + 9 + m,
+          k + next,
+          k + next,
+          k + 9 + m,
+          k + 9 + next,
+        )
       }
+      // The deep core closes the gaps between blocks, including the end grain.
+      for (let m = 1; m < 7; m++) indices.push(k + 9, k + 9 + m, k + 10 + m)
+      for (let m = 0; m < 17; m++) {
+        const [a, b] = m === 8 ? [1, 1] : perimeter[m % 9]
+        const coord = m === 8 ? cell.center : corners[m % 9]
+        uv.push((coord.x + this.originX) / this.sourceLength + 0.5, (j + b * 0.5) / this.sides)
+        edge.push(Math.abs(b - 1), Math.abs(a - 1), m >= 9 ? 1 : 0)
+      }
+    }
     const count = this.cells.length * 17
     this.positions = new T.BufferAttribute(new Float32Array(count * 3), 3).setUsage(T.DynamicDrawUsage)
     this.thermal = new T.BufferAttribute(new Float32Array(count * 3), 3).setUsage(T.DynamicDrawUsage)
@@ -146,10 +149,10 @@ export class Surface {
     this.geometry.boundingSphere = new T.Sphere(new V(), length * 0.5 + radius)
     this.rebuild()
   }
-  private grow(length:number,radius:number,seed:number,split:boolean,cellSize:number){
+  private grow(length: number, radius: number, seed: number, split: boolean, cellSize: number) {
     const rng = random(seed * 7436)
-    const bands=this.bands
-    const sides=this.sides
+    const bands = this.bands
+    const sides = this.sides
     const ridge = Array.from({ length: sides * 2 }, () => rng() * 0.075)
     const points: T.Vector3[][] = []
     for (let i = 0; i <= bands * 2; i++) {
@@ -198,18 +201,23 @@ export class Surface {
     for (let i = 0; i < bands; i++)
       for (let j = 0; j < sides; j++) {
         const corners = perimeter.map(([a, b]) => points[2 * i + a][(2 * j + b) % (2 * sides)])
-this.cells.push(new Cell(this.cells.length, rng() * 23, 0.76 + rng() * 0.51, corners))
+        this.cells.push(new Cell(this.cells.length, rng() * 23, 0.76 + rng() * 0.51, corners))
       }
   }
 
-  span(first:number,end:number){
-    const pitch=this.length/this.bands
-    const a=this.sections[first].start,b=this.sections[end-1].end
-    return {offset:(a+b)*.5*pitch-this.length*.5,length:(b-a)*pitch, cells:this.cells.slice(a*this.sides,b*this.sides)}
+  span(first: number, end: number) {
+    const pitch = this.length / this.bands
+    const a = this.sections[first].start,
+      b = this.sections[end - 1].end
+    return {
+      offset: (a + b) * 0.5 * pitch - this.length * 0.5,
+      length: (b - a) * pitch,
+      cells: this.cells.slice(a * this.sides, b * this.sides),
+    }
   }
-  slice(first:number,end:number,seed:number,split:boolean){
-    const {length,offset}=this.span(first,end)
-    return new Surface(length,this.radius,seed,split,{parent:this,first,end,offset})
+  slice(first: number, end: number, seed: number, split: boolean) {
+    const { length, offset } = this.span(first, end)
+    return new Surface(length, this.radius, seed, split, { parent: this, first, end, offset })
   }
   place(mesh: T.Object3D) {
     this.origin.copy(mesh.position)
@@ -288,34 +296,38 @@ this.cells.push(new Cell(this.cells.length, rng() * 23, 0.76 + rng() * 0.51, cor
   }
   // A local failure needs a weakened ring and some loss in the wood
   // immediately around it. Intact ends elsewhere do not delay the break.
-  private measure(dt:number){
-    this.settleTime=Math.max(0,this.settleTime-dt)
-    this.breakIndex=-1
-    let converted=0,loss=0,lit=0,worst=0
-    for(const [index,s] of this.sections.entries()){
-      let peak=0,total=0
-      for(let ring=s.start;ring<s.end;ring++){
-        let damage=0
-        for(let j=0;j<this.sides;j++){
-          const c=this.cells[ring*this.sides+j]
-          if(c.temperature>.5 && c.converted>.072)lit++
-          converted+=c.converted
-          loss+=c.loss
-          damage+=c.loss
+  private measure(dt: number) {
+    this.settleTime = Math.max(0, this.settleTime - dt)
+    this.breakIndex = -1
+    let converted = 0,
+      loss = 0,
+      lit = 0,
+      worst = 0
+    for (const [index, s] of this.sections.entries()) {
+      let peak = 0,
+        total = 0
+      for (let ring = s.start; ring < s.end; ring++) {
+        let damage = 0
+        for (let j = 0; j < this.sides; j++) {
+          const c = this.cells[ring * this.sides + j]
+          if (c.temperature > 0.5 && c.converted > 0.072) lit++
+          converted += c.converted
+          loss += c.loss
+          damage += c.loss
         }
-        total+=damage/this.sides
-        peak=Math.max(peak,damage/this.sides)
+        total += damage / this.sides
+        peak = Math.max(peak, damage / this.sides)
       }
-      const failure=.65*peak+.35*total/(s.end-s.start)-s.strength
-      if(!this.settleTime && failure>worst){
-        worst=failure
-        this.breakIndex=index
+      const failure = 0.65 * peak + (0.35 * total) / (s.end - s.start) - s.strength
+      if (!this.settleTime && failure > worst) {
+        worst = failure
+        this.breakIndex = index
       }
     }
-    this.conversion=converted/this.cells.length
-    this.loss=loss/this.cells.length
-    const burning=clamp(lit/(this.cells.length*.14))
-    this.ignition+=(burning-this.ignition)*(1-Math.exp(-dt/3.2))
+    this.conversion = converted / this.cells.length
+    this.loss = loss / this.cells.length
+    const burning = clamp(lit / (this.cells.length * 0.14))
+    this.ignition += (burning - this.ignition) * (1 - Math.exp(-dt / 3.2))
   }
   private score(c: Cell) {
     return (

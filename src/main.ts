@@ -56,20 +56,20 @@ async function start() {
     gas.advance(delta, logs, light.impact.value)
     for (let i = logs.length - 1; i >= 0; i--) {
       const log = logs[i]
-      if (log.surface.breakIndex<0) continue
-      const survivors=embers.fracture(log)
-      for(const part of survivors)scene.add(part.mesh)
+      if (log.surface.breakIndex < 0) continue
+      const survivors = embers.fracture(log)
+      for (const part of survivors) scene.add(part.mesh)
       log.mesh.removeFromParent()
       log.mesh.geometry.dispose()
       log.mesh.material.dispose()
-      logs.splice(i, 1,...survivors)
+      logs.splice(i, 1, ...survivors)
       light.count.value = logs.length
       for (let j = i; j < logs.length; j++) {
         logs[j].mesh.material.uniforms.indexId.value = j
         logs[j].sync()
       }
       // Only the last surviving section of an original log earns a refill.
-      if (!logs.some(other=>other.source===log.source)) input.replenish()
+      if (!logs.some((other) => other.source === log.source)) input.replenish()
     }
     embers.update(delta)
     light.gasMap.value = gas.current.value

@@ -41,10 +41,15 @@ export class Gas {
       fresh = 0,
       unspent = 0,
       x = 0,
-      z = 0
+      z = 0,
+      equivalentLogs = 0
     for (const log of logs) {
       const s = log.surface
-      const weight = Math.pow((log.length * log.radius ** 2) / 0.05, 0.57)
+      // Apportion the original fuel weight by surviving length so a break
+      // can't manufacture more fuel or obstruct extra airflow.
+      const share = log.length / s.sourceLength
+      equivalentLogs += share
+      const weight = share * Math.pow((s.sourceLength * log.radius ** 2) / 0.05, 0.57)
       const fuel = (1 - 0.31 * s.conversion) * (1 - 0.92 * clamp(s.loss / 0.69))
       active += weight * s.ignition * fuel
       unspent += weight * fuel
@@ -54,7 +59,7 @@ export class Gas {
     }
     // Once the pile thins, keep the flame roots near the remaining fuel.
     if (unspent > 0) {
-      const follow = clamp(1.33 - logs.length / 4)
+      const follow = clamp(1.33 - equivalentLogs / 4)
       const rate = this.bedHeat < 0.01 ? 1 : 1 - Math.exp(-dt / 1.6)
       this.drift.x += ((x / unspent + 0.42) * follow - this.drift.x) * rate
       this.drift.y += ((z / unspent - 0.21) * follow - this.drift.y) * rate

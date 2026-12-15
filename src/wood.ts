@@ -166,19 +166,19 @@ export class Log {
     public radius: number,
     public seed: number,
     public split = false,
-    surface?:Surface,
+    surface?: Surface,
     readonly source = {},
   ) {
     this.surface = surface ?? new Surface(length, radius, seed, split)
     this.mesh = new T.Mesh(this.surface.geometry, material(split ? Kind.Split : Kind.Bark, seed))
     this.mesh.material.uniforms.radius.value = radius
   }
-  section(first:number,end:number){
-    const {length,offset}=this.surface.span(first,end)
-    const surface=this.surface.slice(first,end,this.seed,this.split)
-    const part=new Log(length,this.radius,this.seed,this.split,surface,this.source)
+  section(first: number, end: number) {
+    const { length, offset } = this.surface.span(first, end)
+    const surface = this.surface.slice(first, end, this.seed, this.split)
+    const part = new Log(length, this.radius, this.seed, this.split, surface, this.source)
     part.mesh.quaternion.copy(this.mesh.quaternion)
-    part.mesh.position.set(offset,0,0).applyQuaternion(this.mesh.quaternion).add(this.mesh.position)
+    part.mesh.position.set(offset, 0, 0).applyQuaternion(this.mesh.quaternion).add(this.mesh.position)
     return part
   }
   setEnds(a: T.Vector3, b: T.Vector3) {

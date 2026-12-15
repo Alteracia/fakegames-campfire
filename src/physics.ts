@@ -82,7 +82,7 @@ export class Hearth {
   private mass(log: Log, length: number, hy: number, hz: number, density: number) {
     return (log.split ? 4 : Math.PI) * length * hy * hz * density
   }
-  add(log: Log, previous?:Section[]) {
+  add(log: Log, previous?: Section[]) {
     const { position: p, quaternion: q } = log.mesh
     const body = this.world.createRigidBody(
       R.RigidBodyDesc.dynamic()
@@ -97,13 +97,16 @@ export class Hearth {
       body,
     )
     const sections: Section[] = []
-    for (let i=0;i<log.surface.sections.length;i++) {
-      const {offset:x,cells,length}=log.surface.span(i,i+1)
+    for (let i = 0; i < log.surface.sections.length; i++) {
+      const { offset: x, cells, length } = log.surface.span(i, i + 1)
       // Preserve the actual receded faces across the cut, including any
       // asymmetry. Fresh full-radius colliders would kick the pile apart.
-      const {hy,hz,y,z,density}=previous?.[i]??{
-        hy:log.radius * (log.split ? 0.825 : 0.97), hz:log.radius * 0.97,
-        y:0,z:0,density:1
+      const { hy, hz, y, z, density } = previous?.[i] ?? {
+        hy: log.radius * (log.split ? 0.825 : 0.97),
+        hz: log.radius * 0.97,
+        y: 0,
+        z: 0,
+        density: 1,
       }
       const collider = this.world.createCollider(
         new R.ColliderDesc(this.box(log, length, hy, hz))
@@ -114,7 +117,7 @@ export class Hearth {
           .setRestitution(0),
         body,
       )
-      sections.push({ collider, cells, x, length, hy,hz,y,z,density })
+      sections.push({ collider, cells, x, length, hy, hz, y, z, density })
     }
     this.pile.set(log, { body, sections })
     return body
@@ -270,95 +273,94 @@ export class Hearth {
     if (!timber) throw new Error('Cannot fracture wood outside the hearth')
     const { body, sections } = timber
     const rotation = new T.Quaternion().copy(body.rotation())
-    const i=log.surface.breakIndex
-    const s=sections[i]
-    if(!s)throw new Error('No burned section to detach')
-    const survivors:Log[]=[]
-    for(const [first,end] of [[0,i],[i+1,sections.length]]){
-      if(first===end)continue
-      const part=log.section(first,end)
-      const center=part.mesh.position
-      center.applyAxisAngle(axisY,-yaw)
-      center.x=T.MathUtils.clamp(center.x,.09-halfWidth,halfWidth-.09)
-      center.z=T.MathUtils.clamp(center.z,.09-halfDepth,halfDepth-.09)
-      center.applyAxisAngle(axisY,yaw)
-      const child=this.add(part,sections.slice(first,end))
-      child.setLinvel(body.velocityAtPoint(child.worldCom()),true)
-      child.setAngvel(body.angvel(),true)
+    const i = log.surface.breakIndex
+    const s = sections[i]
+    if (!s) throw new Error('No burned section to detach')
+    const survivors: Log[] = []
+    for (const [first, end] of [
+      [0, i],
+      [i + 1, sections.length],
+    ]) {
+      if (first === end) continue
+      const part = log.section(first, end)
+      const center = part.mesh.position
+      center.applyAxisAngle(axisY, -yaw)
+      center.x = T.MathUtils.clamp(center.x, 0.09 - halfWidth, halfWidth - 0.09)
+      center.z = T.MathUtils.clamp(center.z, 0.09 - halfDepth, halfDepth - 0.09)
+      center.applyAxisAngle(axisY, yaw)
+      const child = this.add(part, sections.slice(first, end))
+      child.setLinvel(body.velocityAtPoint(child.worldCom()), true)
+      child.setAngvel(body.angvel(), true)
       survivors.push(part)
     }
-      const p = new V(s.x, s.y, s.z).applyQuaternion(rotation).add(log.mesh.position)
-      // Overhanging ends crumble back over the lip. Starting outside the
-      // center boundary would leave the fragment on the wrong side of it.
-      p.applyAxisAngle(axisY, -yaw)
-      p.x = T.MathUtils.clamp(p.x, 0.17 - halfWidth, halfWidth - 0.17)
-      p.z = T.MathUtils.clamp(p.z, 0.17 - halfDepth, halfDepth - 0.17)
-      p.applyAxisAngle(axisY, yaw)
-      const velocity = body.velocityAtPoint(p)
-      const spin = body.angvel()
-      const phase = s.cells[0].phase + log.seed * 1.71
-      const heat = s.cells.reduce((sum, c) => sum + c.temperature, 0) / s.cells.length
-      const size = new V(
-        s.length * (0.39 + 0.074 * Math.sin(phase * 3)),
-        s.hy * (0.89 + 0.084 * Math.sin(phase)),
-        s.hz * (0.88 + 0.09 * Math.cos(phase)),
+    const p = new V(s.x, s.y, s.z).applyQuaternion(rotation).add(log.mesh.position)
+    // Overhanging ends crumble back over the lip. Starting outside the
+    // center boundary would leave the fragment on the wrong side of it.
+    p.applyAxisAngle(axisY, -yaw)
+    p.x = T.MathUtils.clamp(p.x, 0.17 - halfWidth, halfWidth - 0.17)
+    p.z = T.MathUtils.clamp(p.z, 0.17 - halfDepth, halfDepth - 0.17)
+    p.applyAxisAngle(axisY, yaw)
+    const velocity = body.velocityAtPoint(p)
+    const spin = body.angvel()
+    const phase = s.cells[0].phase + log.seed * 1.71
+    const heat = s.cells.reduce((sum, c) => sum + c.temperature, 0) / s.cells.length
+    const size = new V(
+      s.length * (0.39 + 0.074 * Math.sin(phase * 3)),
+      s.hy * (0.89 + 0.084 * Math.sin(phase)),
+      s.hz * (0.88 + 0.09 * Math.cos(phase)),
+    )
+    const orientation = rotation
+      .clone()
+      .multiply(
+        new T.Quaternion().setFromEuler(
+          new T.Euler(0.21 * Math.cos(phase), 0.34 * Math.sin(phase * 1.7), 0.135 * Math.cos(phase * 2)),
+        ),
       )
-      const orientation = rotation
-        .clone()
-        .multiply(
-          new T.Quaternion().setFromEuler(
-            new T.Euler(
-              0.21 * Math.cos(phase),
-              0.34 * Math.sin(phase * 1.7),
-              0.135 * Math.cos(phase * 2),
-            ),
+    const fragment = this.world.createRigidBody(
+      R.RigidBodyDesc.dynamic()
+        .setTranslation(p.x, p.y, p.z)
+        .setRotation(orientation)
+        .setLinvel(
+          velocity.x + 0.106 * Math.cos(phase),
+          velocity.y,
+          velocity.z + 0.101 * Math.sin(phase),
+        )
+        .setAngvel(
+          new V(
+            spin.x + Math.sin(phase) * 1.61,
+            spin.y + 0.94 * Math.cos(phase),
+            spin.z + 1.12 * Math.sin(phase * 2),
           ),
         )
-      const fragment = this.world.createRigidBody(
-        R.RigidBodyDesc.dynamic()
-          .setTranslation(p.x, p.y, p.z)
-          .setRotation(orientation)
-          .setLinvel(
-            velocity.x + 0.106 * Math.cos(phase),
-            velocity.y,
-            velocity.z + 0.101 * Math.sin(phase),
-          )
-          .setAngvel(
-            new V(
-              spin.x + Math.sin(phase) * 1.61,
-              spin.y + 0.94 * Math.cos(phase),
-              spin.z + 1.12 * Math.sin(phase * 2),
-            ),
-          )
-          .setLinearDamping(0.86)
-          .setAngularDamping(1.87)
-          .setCcdEnabled(true),
-      )
-      const collider = this.world.createCollider(
-        R.ColliderDesc.cuboid(size.x, size.y, size.z)
-          .setDensity(s.collider.mass() / (8 * size.x * size.y * size.z))
-          .setFriction(0.68)
-          .setRestitution(0.035)
-          .setCollisionGroups(woodGroup),
-        fragment,
-      )
-      this.world.createCollider(
-        R.ColliderDesc.ball(0.032).setMass(0).setCollisionGroups(centerGroup),
-        fragment,
-      )
-      const piece = {
-        body: fragment,
-        collider,
-        size,
-        phase,
-        heat,
-        age: 0,
-        lifetime: 27 + 93 * (size.y + size.z) + 9 * Math.sin(phase),
-        stage: 0,
-      }
+        .setLinearDamping(0.86)
+        .setAngularDamping(1.87)
+        .setCcdEnabled(true),
+    )
+    const collider = this.world.createCollider(
+      R.ColliderDesc.cuboid(size.x, size.y, size.z)
+        .setDensity(s.collider.mass() / (8 * size.x * size.y * size.z))
+        .setFriction(0.68)
+        .setRestitution(0.035)
+        .setCollisionGroups(woodGroup),
+      fragment,
+    )
+    this.world.createCollider(
+      R.ColliderDesc.ball(0.032).setMass(0).setCollisionGroups(centerGroup),
+      fragment,
+    )
+    const piece = {
+      body: fragment,
+      collider,
+      size,
+      phase,
+      heat,
+      age: 0,
+      lifetime: 27 + 93 * (size.y + size.z) + 9 * Math.sin(phase),
+      stage: 0,
+    }
     this.remove(log)
     for (const entry of this.pile.values()) entry.body.wakeUp()
-    return {piece,survivors}
+    return { piece, survivors }
   }
   remove(log: Log) {
     const timber = this.pile.get(log)
