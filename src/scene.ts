@@ -67,13 +67,15 @@ export function makeScene(scene: T.Scene) {
 
 export function frame(camera: T.OrthographicCamera, width: number, height: number) {
   const aspect = width / height
-  const h = Math.max(5.52, 5.75 / aspect)
+  const h = Math.max(6.6, 5.75 / aspect)
+  const pitch = 0.19
   camera.top = h / 2
   camera.bottom = -h / 2
   camera.right = (h * aspect) / 2
   camera.left = -camera.right
-  const center = new V(0, aspect < 1 ? 1.39 : 1.09, 0)
-  camera.position.copy(center).add(new V(0, Math.sin(0.28), Math.cos(0.28)).multiplyScalar(12))
+  // Keep the hearth surface at 89% of the viewport height and leave room for rising flame tips.
+  const center = new V(0, 0.273 + (0.39 * h) / Math.cos(pitch), 0)
+  camera.position.copy(center).add(new V(0, Math.sin(pitch), Math.cos(pitch)).multiplyScalar(12))
   camera.lookAt(center)
   camera.updateProjectionMatrix()
   camera.updateMatrixWorld()

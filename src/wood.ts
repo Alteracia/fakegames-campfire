@@ -1,6 +1,11 @@
 import * as T from 'three'
 import { Surface } from './charcoal'
 import { woodField } from './noise'
+import endGrainUrl from './assets/endgrain.png?inline'
+
+const endGrain = new T.TextureLoader().load(endGrainUrl)
+endGrain.flipY = false
+endGrain.anisotropy = 4
 
 export const V = T.Vector3
 export type Point = [number, number, number]
@@ -13,6 +18,7 @@ export const light = {
   source: { value: new V(-0.54, 0.9, 0.16) },
   gasMap: { value: new T.Data3DTexture() },
   coalMap: { value: woodField() },
+  endMap: { value: endGrain },
   endsA: { value: Array.from({ length: MAX_LOGS }, () => new T.Vector4()) },
   endsB: { value: Array.from({ length: MAX_LOGS }, () => new T.Vector4()) },
   count: { value: 0 },
@@ -62,7 +68,7 @@ export function material(kind: Kind, seed = 0) {
     fragmentShader: `
       precision highp sampler3D;
       uniform sampler3D gasMap;
-      uniform sampler2D coalMap;
+      uniform sampler2D coalMap,endMap;
       uniform float clock, flicker,seed,radius,held,power;
       varying vec3 state,border;
       uniform vec3 source;
@@ -100,7 +106,28 @@ export function material(kind: Kind, seed = 0) {
         // pattern stays attached when a section rolls or splits in two.
         float progress=state.y;
         float streak=0., groove=0.;
-        if(kind<2){
+        bool cut=kind<2 && border.z>1.5;
+        vec3 wood=vec3(0.);
+        float checkMask=0., pores=0.;
+        if(cut){
+          float id=floor(seed*13.73)+border.z;
+          vec2 tile=vec2(mod(id,2.),mod(floor(id*.5),2.));
+          vec2 coord=st-.5;
+          if(mod(floor(id*.25),2.)>.5) coord=coord.yx;
+          if(mod(floor(id*.5),2.)>.5) coord.x=-coord.x;
+          vec2 tc=(tile+clamp(.5+coord,.035,.965))*.5;
+          // Measure dark checks and porous growth bands relative to the
+          // surrounding wood, so every mask stays registered to its cut.
+          float lod=clamp(log2(max(length(dFdx(tc)),length(dFdy(tc)))*float(textureSize(endMap,0).x)),0.,4.);
+          wood=textureLod(endMap,tc,lod).rgb;
+          float band=textureLod(endMap,tc,2.4).g;
+          float base=textureLod(endMap,tc,4.8).g;
+          checkMask=smoothstep(.075,.31,base-wood.g+.55*(base-band));
+          pores=clamp((base-band)*3.2+(base-wood.g)*1.3,-.4,.5);
+          grain=wood.g;
+          streak=pores*.49+checkMask*.31+(.48-base)*.68+(grit-.5)*.24;
+          progress=clamp(progress+streak*4.*progress*(1.-progress),0.,1.);
+        }else if(kind<2){
           vec4 bands=texture2D(coalMap,uv*vec2(.34,.42));
           vec4 broad=texture2D(coalMap,uv*vec2(.13,.21));
           groove=1.-bands.b;
@@ -117,15 +144,11 @@ export function material(kind: Kind, seed = 0) {
         float veinsFine=crack*crack*crossSplit*smoothstep(.32,.65,grit);
         float fissure=groove*groove*fiber*smoothstep(.27,.64,grit+streak);
         split=max(split,.72*thread+.48*veinsFine+.53*fissure);
-        vec2 endCoord=localPos.yz/radius;
-        float capFace=step(.02,border.z)*step(.01,length(endCoord));
-        if(kind<2){
-          float rings=sin(length(endCoord)*69.+tex.a*4.);
-          grain=mix(grain,.48+.065*rings+.23*(grit-.5),capFace*(1.-charred));
-        }
+        if(cut) split=checkMask;
         float relief=grain-.115*split*charred;
         vec3 t=cross(dy,N),b=cross(N,dx);
         float scale=kind==1?.008:.022;
+        if(cut) scale=.002;
         if(kind==2) scale=.002;
         N=normalize(N-scale*(t*dFdx(relief)+b*dFdy(relief))/max(abs(dot(dx,t)),.0000001));
         vec3 sp=source-p;
@@ -153,6 +176,16 @@ export function material(kind: Kind, seed = 0) {
           float glow=heat*fire*(kind==4?1.69:.81)+localFire;
           color+=vec3(1.,.28,.031)*glow*(crack*grit*.33+.69*smoothstep(.51,1.,grit));
           color+=vec3(1.,.34,.075)*glow*exp(-4.*length((p-vec3(-.69,.2,.86)).xz))*(grit+crack*.21);
+        } else if(cut) {
+          vec3 fresh=wood*vec3(.83,.93,1.08);
+          vec3 toast=fresh*mix(vec3(1.),vec3(.53,.32,.17),brown);
+          float ash=smoothstep(.32,.93,loss)*smoothstep(.31,.72,grain+.24*grit);
+          float carbon=(.026+.12*grain*grain+.21*ash)*(1.-.84*checkMask);
+          color=lightColor*ao*mix(toast,vec3(carbon),charred);
+          float hot=smoothstep(.32,.84,temp)*smoothstep(.37,.86,progress);
+          float pulse=.82+.11*sin(clock*4.1+p.y*24.)+.07*sin(clock*7.3+p.x*13.);
+          float glow=hot*pulse*(.057+checkMask*1.17+.28*max(pores,0.))*(1.-.75*loss);
+          color+=vec3(1.,.112+.17*glow,.016)*glow;
         } else {
           float bark=kind==0?.74:1.04;
           float albedo=bark*pow(max(.01,grain),1.6)*1.32;

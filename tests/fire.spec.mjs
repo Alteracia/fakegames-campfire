@@ -19,21 +19,58 @@ async function home(page) {
     return [((p.x + 1) * innerWidth) / 2, ((1 - p.y) * innerHeight) / 2]
   })
 }
+async function firePoint(page, x = 0, y = 1.18) {
+  return page.evaluate(
+    ([x, y]) => {
+      const { camera } = window.camp
+      const p = camera.position.clone().set(x, y, 0).project(camera)
+      return [((p.x + 1) * innerWidth) / 2, ((1 - p.y) * innerHeight) / 2]
+    },
+    [x, y],
+  )
+}
 async function status(page) {
   return page.evaluate(() => window.camp.input.state)
 }
+
+test('static camera keeps the hearth low and the flame volume in view', async ({ page }, info) => {
+  await open(page)
+  for (const viewport of [
+    { width: 720, height: 450 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(viewport)
+    await page.waitForFunction(
+      () => Math.abs(camp.camera.right / camp.camera.top - innerWidth / innerHeight) < 0.001,
+    )
+    const framing = await page.evaluate(() => {
+      const { camera, draw } = window.camp
+      const project = (x, y, z) => camera.position.clone().set(x, y, z).project(camera)
+      const surface = (1 - project(0, 0.273, 0).y) / 2
+      const highestTip = project(0, 5.76, -1.42).y
+      const before = camera.matrixWorld.toArray()
+      for (let i = 0; i < 12; i++) draw(1 / 24)
+      return { surface, highestTip, before, after: camera.matrixWorld.toArray() }
+    })
+    expect(framing.surface).toBeGreaterThan(0.85)
+    expect(framing.surface).toBeLessThan(0.94)
+    expect(framing.highestTip).toBeLessThan(0.98)
+    expect(framing.after).toEqual(framing.before)
+    await page.screenshot({ path: info.outputPath(`framing-${viewport.width}.png`) })
+  }
+})
 
 test('mouse pickup, missed drop, foreground isolation, gravity-driven settling and locked input', async ({
   page,
 }, info) => {
   const errors = await open(page)
   expect(await status(page)).toBe('idle')
-  await page.mouse.move(350, 224)
+  await page.mouse.move(...(await firePoint(page, -0.12)))
   expect(await status(page)).toBe('available')
   const spare = await home(page)
   await page.mouse.move(...spare)
   await page.mouse.down()
-  await page.mouse.move(341, 194)
+  await page.mouse.move(...(await firePoint(page, -0.23, 1.48)))
   expect(await status(page)).toBe('dragging')
   const held = await page.evaluate(() => {
     const { input, logs } = window.camp
@@ -52,7 +89,7 @@ test('mouse pickup, missed drop, foreground isolation, gravity-driven settling a
   expect(await home(page)).toEqual(spare)
   await page.mouse.move(...spare)
   await page.mouse.down()
-  await page.mouse.move(360, 226)
+  await page.mouse.move(...(await firePoint(page, 0, 1.08)))
   await page.mouse.up()
   await page.waitForFunction(() => window.camp.input.added === 1)
   // Target the newly placed log even after it moves relative to its drop point.
@@ -122,8 +159,9 @@ test('portrait reveal, landscape rotation and touch cancellation where supported
   const hasTouch = browserName !== 'firefox'
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch })
   const errors = await open(page)
-  if (hasTouch) await page.touchscreen.tap(188, 417)
-  else await page.mouse.move(188, 417)
+  const [fireX, fireY] = await firePoint(page, -0.1, 1.48)
+  if (hasTouch) await page.touchscreen.tap(fireX, fireY)
+  else await page.mouse.move(fireX, fireY)
   expect(await status(page)).toBe('available')
   await page.screenshot({ path: info.outputPath('portrait.png') })
   if (browserName === 'chromium') {
@@ -131,23 +169,25 @@ test('portrait reveal, landscape rotation and touch cancellation where supported
     const touch = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints })
     const [x, y] = await home(page)
     await touch('touchStart', { x, y, id: 1 })
-    await touch('touchMove', { x: 190, y: 416, id: 1 })
+    await touch('touchMove', { x: fireX, y: fireY, id: 1 })
     expect(await status(page)).toBe('dragging')
-    await touch('touchStart', { x: 190, y: 416, id: 1 }, { x: 20, y: 25, id: 2 })
-    await touch('touchMove', { x: 190, y: 416, id: 1 }, { x: 52, y: 78, id: 2 })
-    expect((await home(page))[0]).toBeCloseTo(190, 0)
+    await touch('touchStart', { x: fireX, y: fireY, id: 1 }, { x: 20, y: 25, id: 2 })
+    await touch('touchMove', { x: fireX, y: fireY, id: 1 }, { x: 52, y: 78, id: 2 })
+    expect((await home(page))[0]).toBeCloseTo(fireX, 0)
     await touch('touchCancel')
     expect(await status(page)).toBe('available')
     expect(await home(page)).toEqual([x, y])
     await touch('touchStart', { x, y, id: 1 })
-    await touch('touchMove', { x: 191, y: 446, id: 1 })
+    const [dropX, dropY] = await firePoint(page, -0.06, 1.1)
+    await touch('touchMove', { x: dropX, y: dropY, id: 1 })
     await touch('touchEnd')
     await page.waitForFunction(() => window.camp.input.added === 1)
   }
   await page.setViewportSize({ width: 844, height: 390 })
   await page.waitForFunction(() => window.camp.camera.right > 5)
-  if (hasTouch) await page.touchscreen.tap(412, 190)
-  else await page.mouse.move(412, 190)
+  const landscapeFire = await firePoint(page, -0.14)
+  if (hasTouch) await page.touchscreen.tap(...landscapeFire)
+  else await page.mouse.move(...landscapeFire)
   const [x, y] = await home(page)
   expect(x).toBeGreaterThan(422)
   expect(y).toBeLessThan(390)
@@ -160,10 +200,10 @@ test('five additions restrict airflow, ignite, fracture, replenish stock, cool a
 }, info) => {
   const errors = await open(page)
   for (let i = 0; i < 5; i++) {
-    await page.mouse.move(362, 225)
+    await page.mouse.move(...(await firePoint(page, 0.02)))
     await page.mouse.move(...(await home(page)))
     await page.mouse.down()
-    await page.mouse.move(360, 227)
+    await page.mouse.move(...(await firePoint(page, 0, 1.06)))
     await page.mouse.up()
     const result = await page.evaluate(() => {
       const { input } = window.camp
@@ -172,12 +212,15 @@ test('five additions restrict airflow, ignite, fracture, replenish stock, cool a
     })
     expect(result).toEqual([i === 4 ? 'empty' : 'idle', i + 1, 4 - i])
   }
-  await page.mouse.move(354, 233)
+  await page.mouse.move(...(await firePoint(page, -0.07, 0.99)))
   expect(await status(page)).toBe('empty')
   await page.waitForTimeout(800)
   await page.screenshot({ path: info.outputPath('full.png') })
   const result = await page.evaluate(() => {
     const { renderer, input, logs, draw, gas, embers, light, advance } = window.camp
+    // Adaptive resizing can release a render target at the end of a frame.
+    // Sample both memory counts immediately after drawing at the same size.
+    draw(0)
     const before = { ...renderer.info.memory }
     const heights = new Map()
     let weak = Infinity,
@@ -189,7 +232,12 @@ test('five additions restrict airflow, ignite, fracture, replenish stock, cool a
       credits = true,
       firstCredit = 0,
       fade = 0
-    for (let i = 0; i < 8 * 360; i++) {
+    // Keep the six-minute wood deadline. A final fracture may still
+    // leave a live coal, which has its own cooling clock.
+    const woodDeadline = 8 * 360
+    const coolingAllowance = 8 * 75
+    for (let i = 0; i < woodDeadline + coolingAllowance; i++) {
+      if (i === woodDeadline && logs.length) break
       advance(0.125)
       if (i < 40) weak = Math.min(weak, gas.intensity)
       if (i > 40) peak = Math.max(peak, gas.intensity)
@@ -259,10 +307,10 @@ test('five additions restrict airflow, ignite, fracture, replenish stock, cool a
   expect(result.after.geometries).toBeLessThan(result.before.geometries)
   expect(result.after.textures).toBeLessThanOrEqual(result.before.textures)
   await page.screenshot({ path: info.outputPath('ash.png') })
-  await page.mouse.move(350, 227)
+  await page.mouse.move(...(await firePoint(page, -0.12, 1.06)))
   await page.mouse.move(...(await home(page)))
   await page.mouse.down()
-  await page.mouse.move(365, 225)
+  await page.mouse.move(...(await firePoint(page, 0.06, 1.09)))
   await page.mouse.up()
   await page.waitForFunction(() => window.camp.input.added === 6)
   const relit = await page.evaluate(() => {

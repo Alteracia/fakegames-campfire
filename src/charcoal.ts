@@ -47,6 +47,20 @@ const perimeter = [
   [1, 0],
 ]
 
+const radialSteps = 5
+// Cut faces share the moving outline of the bark but have their own exposure.
+class CutPoint {
+  contact = 0
+  temperature = 0
+  scorch = 0
+  loss = 0
+  constructor(
+    public rim: number,
+    public fraction: number,
+    public direction: number,
+  ) {}
+}
+
 export class Surface {
   ignition = 0
   warmed = 0
@@ -69,6 +83,8 @@ export class Surface {
   private origin = new V()
   private rotation = new T.Quaternion()
   private previous: Cell[] = []
+  private cuts: CutPoint[] = []
+  private probe = new V()
   constructor(
     private length: number,
     private radius: number,
@@ -124,17 +140,14 @@ export class Surface {
       const j = cell.index % this.sides
       for (let m = 0; m < 8; m++) {
         const next = (m + 1) % 8
-        indices.push(
-          k + 8,
-          k + m,
-          k + next,
-          k + m,
-          k + 9 + m,
-          k + next,
-          k + next,
-          k + 9 + m,
-          k + 9 + next,
+        indices.push(k + 8, k + m, k + next)
+        // A continuous cross section replaces the individual wedge walls.
+        if (
+          (cell.index < this.sides && m < 2) ||
+          (cell.index >= this.cells.length - this.sides && (m === 4 || m === 5))
         )
+          continue
+        indices.push(k + m, k + 9 + m, k + next, k + next, k + 9 + m, k + 9 + next)
       }
       // The deep core closes the gaps between blocks, including the end grain.
       for (let m = 1; m < 7; m++) indices.push(k + 9, k + 9 + m, k + 10 + m)
@@ -145,7 +158,43 @@ export class Surface {
         edge.push(Math.abs(b - 1), Math.abs(a - 1), m >= 9 ? 1 : 0)
       }
     }
-    const count = this.cells.length * 17
+    const circumference = 2 * this.sides
+    for (const direction of [-1, 1]) {
+      const left = direction < 0
+      const inherited = from && (left ? from.first === 0 : from.end === from.parent.sections.length)
+      const center = uv.length / 2
+      const start = left ? 0 : this.cells.length - this.sides
+      for (let ring = 0; ring <= radialSteps; ring++) {
+        const f = ring / radialSteps
+        for (let i = 0; i < (ring ? circumference : 1); i++) {
+          const c = this.cells[start + Math.floor(i / 2)]
+          const j = left ? i % 2 : 6 - (i % 2)
+          const corner = c.corners[j]
+          const scale = ((split ? 0.28 : 0.423) * f) / radius
+          uv.push(0.5 + corner.z * scale, 0.5 - corner.y * scale)
+          edge.push(0, 0, left ? 2 : 3)
+          const point = new CutPoint(17 * c.index + j, f, direction)
+          if (from && inherited) {
+            const old = from.parent.cuts[this.cuts.length]
+            point.temperature = old.temperature
+            point.contact = old.contact
+            point.scorch = old.scorch
+            point.loss = old.loss
+          } else if (from) {
+            // Fresh breaks retain damage near the burned perimeter.
+            point.scorch = c.converted * f * f
+            point.loss = c.loss * f * f
+          }
+          this.cuts.push(point)
+          if (!ring) continue
+          const a = center + 1 + (ring - 1) * circumference + i
+          const b = i === circumference - 1 ? a + 1 - circumference : a + 1
+          if (ring === 1) indices.push(center, a, b)
+          else indices.push(a - circumference, a, b, b, b - circumference, a - circumference)
+        }
+      }
+    }
+    const count = uv.length / 2
     this.positions = new T.BufferAttribute(new Float32Array(count * 3), 3).setUsage(T.DynamicDrawUsage)
     this.thermal = new T.BufferAttribute(new Float32Array(count * 3), 3).setUsage(T.DynamicDrawUsage)
     this.geometry.setAttribute('position', this.positions)
@@ -299,7 +348,7 @@ export class Surface {
     }
     this.measure(dt)
     this.selectEmitters()
-    this.rebuild()
+    this.rebuild(dt, gas)
   }
   private selectEmitters() {
     // Merge nearby gas outlets. Keep at most two separated sources per log.
@@ -379,7 +428,7 @@ export class Surface {
         0.13 * Math.cos(c.phase))
     )
   }
-  private rebuild() {
+  private rebuild(dt = 0, gas?: Gas) {
     const size = this.length / this.bands
     // Soften the burn front along the fibers first. Keep the actual heat
     // localized, and clamp to the new ends after each fracture.
@@ -434,6 +483,36 @@ export class Surface {
       const crown = r * (1 + 0.045 * Math.sin(c.phase) * c.converted)
       this.positions.setXYZ(k + 8, a.x, a.y * crown, a.z * crown)
       this.thermal.setXYZ(k + 8, c.shade.x, c.shade.y, c.shade.z)
+    }
+    let index = cells.length * 17
+    for (const cut of this.cuts) {
+      const { rim, fraction: f, direction } = cut
+      const x = T.MathUtils.lerp(direction * this.length * 0.5, this.positions.getX(rim), f)
+      const y = this.positions.getY(rim) * f,
+        z = this.positions.getZ(rim) * f
+      if (gas) {
+        const p = this.probe
+          .set(x + 0.047 * direction, y, z)
+          .applyQuaternion(this.rotation)
+          .add(this.origin)
+        const flux = gas.sample(p.x, p.y, p.z)
+        cut.contact += (ramp(flux, 0.14, 0.51) - cut.contact) * (1 - Math.exp(-dt / 0.8))
+        cut.temperature = clamp(
+          cut.temperature + dt * ((1 - cut.temperature) * 1.48 * flux - 0.12 * cut.temperature),
+        )
+        const burn = dt * ramp(cut.contact, 0.095, 0.46) * ramp(cut.temperature, 0.315, 0.79)
+        cut.scorch = clamp(cut.scorch + 0.031 * burn)
+        cut.loss = clamp(cut.loss + 0.012 * burn * ramp(cut.scorch, 0.3, 0.85))
+      }
+      const lip = f ** 6
+      const loss = Math.max(cut.loss, lip * this.thermal.getZ(rim))
+      this.positions.setXYZ(index, x - direction * this.radius * 0.19 * loss * (1 - f), y, z)
+      this.thermal.setXYZ(
+        index++,
+        Math.max(cut.temperature * ramp(cut.contact, 0.008, 0.18), lip * this.thermal.getX(rim)),
+        Math.max(cut.scorch, lip * this.thermal.getY(rim)),
+        loss,
+      )
     }
     this.positions.needsUpdate = this.thermal.needsUpdate = true
   }

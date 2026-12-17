@@ -1,4 +1,4 @@
-import type { Gas } from './combustion'
+import { gasPeriod, type Gas } from './combustion'
 import * as T from 'three'
 import { windField } from './noise'
 import { light } from './wood'
@@ -28,26 +28,32 @@ const fireShader = `
     for(int i=0;i<80;i++){
       float weight=clamp((finish-start)/stride-float(i),0.,1.);
       if(weight<=0. || p.y<.15)break;
-      vec3 coord=p*vec3(.39,.182,.264)-clock*vec3(.044,1.116,.075);
+      vec3 coord=p*vec3(.43,.164,.26)-clock*vec3(.054,1.13,.061);
       vec4 f=texture(field,coord)-.5;
       vec4 detail=texture(field,coord*2.15+vec3(f.xy*.149,clock*.093))-.5;
       vec3 q=p;
       float y=max(.0,p.y-.25);
-      q.x+=f.x*(.229+.096*y)+.096*f.z+.102*detail.y+.026*detail.w;
-      q.z+=.176*f.y+.038*detail.z;
-      q.y+=.29*f.z+.112*detail.x;
+      q.x+=f.x*(.207+.078*y)+.085*f.z+.067*detail.y+.018*detail.w;
+      q.z+=.159*f.y+.037*detail.z;
+      q.y+=.236*f.z+.109*detail.x;
       vec3 uvw=q.xzy*vec3(.2,.2857143,.2)+vec3(.5,.5,0.);
-      float gas=mix(texture(previousGas,uvw).r,texture(currentGas,uvw).r,blend);
-      float heat=gas*(1.+.67*f.y+.38*detail.x+.18*detail.z+.093*detail.w);
-      float sheet=exp(-abs(heat-.452)*14.)*smoothstep(.168,.38,heat);
-      float fuel=smoothstep(.21,.67,heat);
-      float tip=clamp(1.11-y*.16+.32*f.y,.19,1.)*smoothstep(.22,.46,p.y);
-      intensity+=(2.29*sheet+.84*fuel)*tip*weight*stride*3.78;
-      mist+=smoothstep(.04,.31,gas)*.075*stride;
+      // Follow the rising flame between gas updates. Keep the roots
+      // anchored while narrow detached wisps move through the air.
+      float rise=smoothstep(.22,1.36,y)*(4.75+1.23*y)*${gasPeriod}*.2;
+      vec3 lift=vec3(0.,0.,rise);
+      float gas=mix(texture(previousGas,uvw-blend*lift).r,
+                    texture(currentGas,uvw+(1.-blend)*lift).r,blend);
+      float heat=gas*(1.+.49*f.y+.28*detail.x+.17*detail.z);
+      float sheet=smoothstep(.19,.45,heat)*(1.-smoothstep(.465,.665,heat));
+      float fuel=smoothstep(.28,.67,heat);
+      float tip=clamp(1.15-y*.205+.44*f.y,.12,1.)*smoothstep(.27,.53,p.y);
+      float rim=exp(-abs(heat-.44)*21.)*smoothstep(.12,.43,f.z+.31);
+      intensity+=(1.54*sheet+.78*fuel+1.03*rim)*tip*weight*stride*4.01;
+      mist+=smoothstep(.055,.32,gas)*.06*stride;
       p+=ray*stride;
     }
     intensity*=.84+.16*flicker;
-    vec3 color=1.-exp(-vec3(2.68,1.132,.188)*vec3(intensity,pow(intensity,1.21),intensity*intensity));
+    vec3 color=1.-exp(-vec3(2.68,1.08,.208)*vec3(intensity,pow(intensity,1.16),intensity*intensity));
     color+=mist*vec3(.91,.15,.046);
     gl_FragColor=vec4(color,1.);
   }`

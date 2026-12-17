@@ -28,7 +28,7 @@ Rapier advances at 60 steps per second. Each connected length of wood has a dyna
 
 ## Combustion model
 
-The fire uses a three-dimensional field of rising gas sampled 24 times per second. Each tongue bends and narrows as it rises. The field wraps around exposed wood, and the renderer interpolates between updates with finer turbulence. The surface model samples this field eight times per second, conducts heat faster along the grain, and tracks heat, charring, and material loss separately for each patch.
+The fire uses a three-dimensional field of rising gas sampled 24 times per second. Flame sheets vary in width and depth as they twist. Surges stretch individual tongues upward, narrow sections pinch off and detached tips cool as they rise. The renderer follows the rising gas between updates while keeping the roots anchored to the wood. The surface model samples this field eight times per second, conducts heat faster along the grain, and tracks heat, charring, and material loss separately for each patch.
 
 Radiation and conduction warm the wood. Each patch tracks recent flame contact just outside its own face. Only sustained contact can char the bark, open cracks or erode the surface. When contact stops, the glow fades and existing scorch marks remain. As the pile settles, small flames at the coal bed follow the underside of the wood. A deep notch can break through from one side while the opposite side still has its original grain. Detached chunks inherit the burn pattern of the four outer faces.
 

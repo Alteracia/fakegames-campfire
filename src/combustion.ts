@@ -9,16 +9,16 @@ const width = 80,
   height = 80,
   layer = width * depth,
   scale = 16
-const period = 1 / 24
+export const gasPeriod = 1 / 24
 const clamp = (x: number) => Math.max(0, Math.min(1, x))
 const base = [
-  [-0.86, 0.22, 0.07, 3.18, 0.255],
-  [-0.61, 0.26, 0.23, 1.65, 0.21],
-  [-0.12, 0.29, -0.067, 2.1, 0.212],
-  [0.38, 0.29, 0.145, 1.34, 0.182],
+  [-1.16, 0.22, 0.07, 3.29, 0.239],
+  [-0.65, 0.26, 0.23, 1.7, 0.201],
+  [-0.18, 0.29, 0.042, 1.94, 0.215],
+  [0.32, 0.29, 0.145, 1.57, 0.129],
   [-0.91, 0.37, 0.52, 1.21, 0.167],
-  [-0.29, 0.29, 0.63, 1.14, 0.167],
-  [0.14, 0.27, 0.39, 0.87, 0.17],
+  [-0.29, 0.29, 0.53, 1.14, 0.167],
+  [0.08, 0.49, 0.61, 1.64, 0.102],
 ]
 function volume() {
   const map = new T.Data3DTexture(new Uint8Array(layer * height), width, depth, height)
@@ -83,18 +83,20 @@ export class Gas {
   private time = 0
   private remainder = 0
   private thermalTime = 0
-  private stamp(x: number, y: number, z: number, r: number, strength: number) {
+  private stamp(x: number, y: number, z: number, r: number, strength: number, depthRadius = r) {
     const data = this.current.value.image.data as Uint8Array
     const a = width * 0.5 + x * scale - 0.5,
       b = depth * 0.5 + z * scale - 0.5
     const radius = r * scale,
-      inv = 1 / (radius * radius)
+      inv = 1 / (radius * radius),
+      rz = depthRadius * scale,
+      invZ = 1 / (rz * rz)
     const lo = Math.max(0, Math.ceil(a - radius)),
       hi = Math.min(width - 1, Math.floor(a + radius))
-    const end = Math.min(depth - 1, Math.floor(b + radius))
-    for (let k = Math.max(0, Math.ceil(b - radius)); k <= end; k++) {
+    const end = Math.min(depth - 1, Math.floor(b + rz))
+    for (let k = Math.max(0, Math.ceil(b - rz)); k <= end; k++) {
       const row = y * layer + k * width
-      const center = 1 - (k - b) * (k - b) * inv
+      const center = 1 - (k - b) * (k - b) * invZ
       for (let j = lo; j <= hi; j++) {
         const d = center - (j - a) * (j - a) * inv
         if (d <= 0) continue
@@ -104,37 +106,60 @@ export class Gas {
     }
   }
   private tongue(x: number, y: number, z: number, h: number, r: number, phase: number, power = 1) {
-    const t = this.time
-    const ceiling = Math.min(height, Math.ceil((y + h * 1.52) * scale))
+    const speed = 5.4 + 0.67 * Math.sin(phase * 3.1)
+    const t = this.time + 0.047 * Math.sin(this.time * 2.83 + phase)
+    const ceiling = Math.min(height, Math.ceil((y + h * 1.68) * scale))
     for (let k = Math.max(0, Math.floor(y * scale)); k < ceiling; k++) {
       const dy = Math.max(0, (k + 0.5) / scale - y),
         u = dy / h
-      // Hot gases rise faster as they leave the bed. The phase delay carries
-      // bends, necks and detached tips up each tongue rather than pulsing it.
-      const adv = t - dy / (5.65 + 0.74 * dy)
-      const surge =
-        0.22 * Math.sin(adv * 13.8 + phase) +
-        0.14 * Math.sin(adv * 23.4 + phase * 2.7) +
-        0.09 * Math.sin(adv * 31.7 + phase * 0.32)
-      const length = 1 - u + surge
-      if (length < -0.18) continue
-      const sway = dy * (0.148 * Math.sin(adv * 10.4) + 0.09 * Math.sin(adv * 6.28 + 1.1))
-      const curl = 0.63 * Math.sin(adv * 18.72 + phase) + 0.31 * Math.sin(adv * 29.33 + phase * 1.6)
-      const center = x + sway + Math.min(dy * 0.26, r * 0.57) * curl
-      const drift = z + Math.min(dy * 0.21, r * 0.56) * Math.sin(adv * 14.23 + phase)
-      const size = r * (0.249 + 0.74 * clamp(length + 0.167) + 0.116 * Math.sin(adv * 31.5 + phase))
-      const heat = power * clamp((length + 0.18) * 1.78) * (0.96 - 0.22 * u) * clamp(0.42 + dy * 6)
-      this.stamp(center, k, drift, size, heat)
-      // A curling strip can pull away from the core as the gas accelerates.
-      if (h > 1.5 && dy > 0.48) {
-        const fork = Math.sin(adv * 15.3 + phase)
-        this.stamp(
-          center + size * 1.14 * fork,
-          k,
-          drift + 0.08,
-          size * 0.53,
-          heat * (0.64 + 0.24 * curl),
-        )
+      // Sample the flow at the time it left the wood. Tight necks travel up
+      // with the gas, leaving the hot parcel above them to stretch and cool.
+      const adv = t - dy / (speed + 0.63 * dy)
+      const roll = Math.sin(adv * 15.13 + phase + 1.24 * Math.sin(adv * 6.28 + phase * 2.7))
+      const rush = 0.61 * roll + 0.39 * Math.sin(adv * 26.7 + phase * 1.76)
+      const stretch = clamp((rush - 0.44) * 2.1)
+      const reach = 1.02 + 0.18 * Math.sin(adv * 9.17 + phase * 2.41) + 0.19 * rush + 0.27 * stretch
+      const taper = clamp((reach - u + 0.12) * 2.7)
+      if (!taper) continue
+      const free = clamp((u - 0.17) * 2.25)
+      const fold =
+        0.64 * Math.sin(adv * 22.71 + phase * 1.54) + 0.36 * Math.sin(adv * 33.03 + phase + 0.82)
+      const neck = free * clamp((-fold - 0.52) * 2.73)
+      const fade = taper * (1 - neck)
+      if (fade < 0.018) continue
+      const wind = 0.061 * Math.sin(adv * 8.46) + 0.052 * Math.sin(adv * 4.52 + 1.1)
+      const bend = 0.088 * Math.sin(adv * 12.7 + phase) + 0.039 * Math.sin(adv * 19.4 + phase * 3.83)
+      const center =
+        x +
+        dy * (wind + bend - 0.146 * (x - this.drift.x + 0.21) * free) +
+        Math.min(0.29 * dy, 0.163) * roll
+      const drift = z + Math.min(dy * 0.22, r * 0.76) * Math.sin(adv * 16.27 + phase)
+      // A turning sheet is bright and thin viewed edge-on. Its depth
+      // stays substantial even when its projected width contracts.
+      const widthFactor = clamp(
+        0.52 + 0.39 * fold + 0.32 * Math.sin(adv * 11.31 + phase * 3.2) - 0.38 * stretch,
+      )
+      const size = Math.max(
+        0.078,
+        r * (1 - free * 0.32) * (1 + free * (1.18 * widthFactor - 0.64)) * (0.33 + 0.67 * fade),
+      )
+      const thickness = Math.max(0.122, r * (1.03 - 0.28 * free + 0.34 * free * (1 - widthFactor)))
+      const heat =
+        power * fade * (1 - 0.32 * u) * clamp(0.48 + dy * 6) * (1 + 0.29 * free * (1 - widthFactor))
+      this.stamp(center, k, drift, size, heat, thickness)
+      // A fold can peel off to either side as a fine secondary ribbon.
+      if (h > 1.1 && dy > 0.22) {
+        const fork = Math.sin(adv * 13.39 + phase * 2.35 + 0.9 * roll)
+        const peel = clamp((Math.abs(fork) - 0.5) * 2) * clamp((dy - 0.22) * 2.2) * clamp((0.92 - u) * 3)
+        if (peel > 0.05)
+          this.stamp(
+            center + (size + 0.32 * free * free) * fork,
+            k,
+            drift + 0.085,
+            Math.max(0.079, r * 0.46 * (1 - 0.49 * u)),
+            heat * peel * 0.92,
+            Math.max(0.11, thickness * 0.69),
+          )
       }
     }
   }
@@ -201,9 +226,9 @@ export class Gas {
     this.previous.value = this.current.value
     this.current.value = last
     ;(last.image.data as Uint8Array).fill(0)
-    this.energy(logs, period)
+    this.energy(logs, gasPeriod)
     const strength = this.intensity
-    const heightScale = Math.min(1.47, 0.16 + 0.83 * strength)
+    const heightScale = Math.min(1.36, 0.16 + 0.86 * strength)
     const powerScale = Math.min(1.14, Math.sqrt(strength) * 1.14)
     // Under a heavy load, small flames still escape through gaps at the rim.
     if (this.airflow < 0.87) {
@@ -217,7 +242,7 @@ export class Gas {
         x + this.drift.x,
         y,
         z + this.drift.y,
-        Math.min(3.84, h * heightScale),
+        Math.min(3.55, h * heightScale),
         r * (0.72 + 0.24 * strength),
         i * 4.77,
         powerScale,
@@ -268,16 +293,16 @@ export class Gas {
   }
   advance(dt: number, logs: Log[], impact: T.Vector4) {
     this.remainder += dt
-    while (this.remainder >= period) {
-      this.remainder -= period
-      this.time += period
+    while (this.remainder >= gasPeriod) {
+      this.remainder -= gasPeriod
+      this.time += gasPeriod
       this.generate(logs, impact)
-      this.thermalTime += period
+      this.thermalTime += gasPeriod
       if (this.thermalTime >= 0.12) {
         for (const log of logs) log.surface.advance(this.thermalTime, this)
         this.thermalTime = 0
       }
     }
-    this.blend.value = this.remainder / period
+    this.blend.value = this.remainder / gasPeriod
   }
 }
