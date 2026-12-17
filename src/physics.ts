@@ -304,6 +304,17 @@ export class Hearth {
     const spin = body.angvel()
     const phase = s.cells[0].phase + log.seed * 1.71
     const heat = s.cells.reduce((sum, c) => sum + c.temperature, 0) / s.cells.length
+    // Keep the four outer faces of the detached chunk in its local frame.
+    // The broken ends expose the hot core, but the bark keeps its burn history.
+    const faces = [0, 0, 0, 0]
+    const weights = [0, 0, 0, 0]
+    for (const c of s.cells) {
+      const { y, z } = c.center
+      const face = Math.abs(y) > Math.abs(z) ? (y > 0 ? 0 : 1) : z > 0 ? 2 : 3
+      faces[face] += c.converted
+      weights[face]++
+    }
+    for (let i = 0; i < 4; i++) faces[i] /= Math.max(1, weights[i])
     const size = new V(
       s.length * (0.39 + 0.074 * Math.sin(phase * 3)),
       s.hy * (0.89 + 0.084 * Math.sin(phase)),
@@ -354,6 +365,7 @@ export class Hearth {
       size,
       phase,
       heat,
+      faces,
       age: 0,
       lifetime: 27 + 93 * (size.y + size.z) + 9 * Math.sin(phase),
       stage: 0,

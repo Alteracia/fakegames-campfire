@@ -95,14 +95,28 @@ export function material(kind: Kind, seed = 0) {
         vec3 dx=dFdx(p),dy=dFdy(p);
         vec3 N=normalize(cross(dx,dy));
         float heat=1./(1.+.55*dot(p-vec3(-.4,.94,.18),p-vec3(-.4,.94,.18)));
-        float temp=state.x, charred=smoothstep(.03,.78,state.y+.24*(grit-.5)),loss=state.z;
-        float fiber=smoothstep(.18,.62,state.y);
-        float crossSplit=smoothstep(.52,.98,state.y);
+        float temp=state.x,loss=state.z;
+        // Vary the advancing edge in the original grain coordinates. The
+        // pattern stays attached when a section rolls or splits in two.
+        float progress=state.y;
+        float streak=0., groove=0.;
+        if(kind<2){
+          vec4 bands=texture2D(coalMap,uv*vec2(.34,.42));
+          vec4 broad=texture2D(coalMap,uv*vec2(.13,.21));
+          groove=1.-bands.b;
+          streak=(.5-bands.g)*.96+(.5-tex.g)*.56+(.5-broad.a)*.64+(grit-.5)*.24;
+          progress=clamp(progress+streak*4.*progress*(1.-progress),0.,1.);
+        }
+        float brown=smoothstep(.05,.52,progress);
+        float charred=smoothstep(.32,.85,progress);
+        float fiber=smoothstep(.24,.67,progress);
+        float crossSplit=smoothstep(.56,.98,progress);
         float edge=clamp(max(border.x*fiber,border.y*crossSplit)+.2*(grit-.5),0.,1.);
         float split=max(smoothstep(.845,1.,edge),border.z);
-        float thread=smoothstep(.62,.86,tex.g)*fiber;
-        float veinsFine=crack*crack*crossSplit*smoothstep(.47,.69,grit);
-        split=max(split,.72*thread+.48*veinsFine);
+        float thread=smoothstep(.58,.8,1.-tex.g+.52*streak)*fiber;
+        float veinsFine=crack*crack*crossSplit*smoothstep(.32,.65,grit);
+        float fissure=groove*groove*fiber*smoothstep(.27,.64,grit+streak);
+        split=max(split,.72*thread+.48*veinsFine+.53*fissure);
         vec2 endCoord=localPos.yz/radius;
         float capFace=step(.02,border.z)*step(.01,length(endCoord));
         if(kind<2){
@@ -144,10 +158,12 @@ export function material(kind: Kind, seed = 0) {
           float albedo=bark*pow(max(.01,grain),1.6)*1.32;
           float ash=smoothstep(.61,.97,grit+.18*loss)*smoothstep(.15,.83,loss);
           float coal=.033+.139*grain*grain+.25*ash;
-          color=lightColor*ao*mix(albedo,coal,charred)*.75*(1.-.52*split*charred);
-          float hot=smoothstep(.31,.82,temp+.121*(grit-.5))*smoothstep(.12,.59,state.y);
+          vec3 toasted=albedo*mix(vec3(1.),vec3(.62,.39,.2),brown);
+          color=lightColor*ao*mix(toasted,vec3(coal),charred)*.75*(1.-.52*split*charred);
+          float hot=smoothstep(.28,.79,temp+.121*(grit-.5))*smoothstep(.36,.79,progress);
           float pulse=.68+.16*sin(clock*3.4+5.*p.x+8.*p.z)+.16*sin(clock*6.7+p.y*16.);
-          float veins=split*(.05+1.28*smoothstep(.35,.74,grit))+.23*smoothstep(.49,.84,grit);
+          float veins=split*(.05+.99*smoothstep(.37,.75,grit+.65*streak))
+                    +.42*fissure+.23*veinsFine+.12*smoothstep(.49,.84,grit);
           float glow=hot*veins*pulse*(1.-.43*loss);
           color+=vec3(1.,.165+.14*glow,.021)*glow;
           color+=vec3(.31,.081,.017)*localFire*charred*grit;
@@ -167,7 +183,7 @@ export class Log {
     public seed: number,
     public split = false,
     surface?: Surface,
-    readonly source = {},
+    readonly source: symbol = Symbol('original log'),
   ) {
     this.surface = surface ?? new Surface(length, radius, seed, split)
     this.mesh = new T.Mesh(this.surface.geometry, material(split ? Kind.Split : Kind.Bark, seed))

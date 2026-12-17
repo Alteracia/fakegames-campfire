@@ -91,6 +91,9 @@ test('mouse pickup, missed drop, foreground isolation, gravity-driven settling a
         (l) => l.mesh.position.distanceTo(input.hearth.pile.get(l).body.translation()) < 1e-5,
       ),
       newTemp: Math.max(...logs[11].surface.cells.map((c) => c.temperature)),
+      unburned: logs
+        .flatMap((l) => l.surface.cells)
+        .filter((c) => c.converted === 0 && c.remaining === 1).length,
       sources: gas.count,
       hot: logs[8].surface.cells.some((c) => c.converted > 0.38),
       patchDelta,
@@ -98,6 +101,7 @@ test('mouse pickup, missed drop, foreground isolation, gravity-driven settling a
   })
   expect(burned.sources).toBeGreaterThan(0)
   expect(burned.hot).toBe(true)
+  expect(burned.unburned).toBeGreaterThan(100)
   expect(burned.patchDelta).toBeGreaterThan(0.04)
   expect(burned.newTemp).toBeGreaterThan(0.1)
   expect(burned.dynamic && burned.aligned).toBe(true)
@@ -190,7 +194,8 @@ test('five additions restrict airflow, ignite, fracture, replenish stock, cool a
       if (i < 40) weak = Math.min(weak, gas.intensity)
       if (i > 40) peak = Math.max(peak, gas.intensity)
       if (input.remaining && !firstCredit) firstCredit = input.remaining
-      credits &&= input.remaining === Math.min(5, 16 - logs.length)
+      const originals = new Set(logs.map((l) => l.source))
+      credits &&= input.remaining === Math.min(5, 16 - originals.size)
       if (embers.pieces.length) {
         if (!independent) {
           const handles = embers.pieces.map((c) => c.body.handle)
@@ -285,7 +290,11 @@ test('only exposed wood chars, splits along the grain first and sheds angular ch
     surface.place(input.spare.mesh)
     const cell = surface.cells[Math.floor(surface.cells.length / 2)]
     const p = cell.world.clone().addScaledVector(cell.normal, 0.047)
-    const flux = { sample: (x, y, z) => (Math.hypot(x - p.x, y - p.y, z - p.z) < 0.098 ? 1 : 0) }
+    // Include the full radiant bed. Without it this wouldn't catch global charring.
+    const flux = {
+      bedHeat: 1,
+      sample: (x, y, z) => (Math.hypot(x - p.x, y - p.y, z - p.z) < 0.098 ? 1 : 0),
+    }
     const pos = surface.geometry.getAttribute('position')
     const k = cell.index * 17
     const width = () => Math.hypot(pos.getY(k + 3) - pos.getY(k + 7), pos.getZ(k + 3) - pos.getZ(k + 7))
@@ -302,12 +311,51 @@ test('only exposed wood chars, splits along the grain first and sheds angular ch
     const late = [length(), r()]
     run(1700)
     const cold = surface.cells[0]
+    const sheltered = surface.cells.filter((c) => c.normal.dot(cell.normal) < -0.5)
+    const thermal = surface.geometry.getAttribute('thermal')
+    // At a burn boundary, the duplicated vertices on the two sides of the
+    // crack must agree, with a shade between the two fiber centers.
+    const blended = surface.cells.some((c) => {
+      const next = surface.cells[c.index + surface.sides]
+      if (!next || Math.abs(c.converted - next.converted) < 0.4) return false
+      const a = c.index * 17,
+        b = next.index * 17
+      const left = thermal.getY(a + 8),
+        right = thermal.getY(b + 8)
+      const seam = thermal.getY(a + 5)
+      return (
+        seam > Math.min(left, right) &&
+        seam < Math.max(left, right) &&
+        Math.abs(seam - thermal.getY(b + 1)) < 1e-6
+      )
+    })
+    // Remove direct contact while the coals underneath are still hot.
+    const warmOnly = { bedHeat: 1, sample: () => 0 }
+    for (let i = 0; i < 80; i++) surface.advance(0.125, warmOnly)
+    const afterCooling = surface.cells.map((c) => [c.converted, c.loss])
+    for (let i = 0; i < 400; i++) surface.advance(0.125, warmOnly)
     return {
       initial,
       early,
       late,
+      blended,
       chip: cell.shed,
+      cooled: surface.cells.every(
+        (c, i) =>
+          c.converted === afterCooling[i][0] &&
+          c.loss === afterCooling[i][1] &&
+          thermal.getX(c.index * 17) === 0,
+      ),
       cold: [cold.remaining, cold.converted],
+      protected: sheltered.every(
+        (c) =>
+          c.remaining === 1 &&
+          c.loss === 0 &&
+          c.converted === 0 &&
+          c.flame === 0 &&
+          thermal.getX(c.index * 17) === 0 &&
+          thermal.getY(c.index * 17) === 0,
+      ),
       stable: pos.array.every(Number.isFinite),
     }
   })
@@ -317,6 +365,9 @@ test('only exposed wood chars, splits along the grain first and sheds angular ch
   expect(result.late[0]).toBeLessThan(result.early[1])
   expect(result.late[1]).toBeLessThan(result.initial[2])
   expect(result.chip && result.stable).toBe(true)
+  expect(result.blended).toBe(true)
   expect(result.cold).toEqual([1, 0])
+  expect(result.protected).toBe(true)
+  expect(result.cooled).toBe(true)
   expect(errors).toEqual([])
 })

@@ -13,7 +13,10 @@ class Cell {
   world = new V()
   normal = new V()
   center = new V()
+  // Filtered surface appearance only. Physical damage remains local.
+  shade = new V()
   incident = 0
+  contact = 0
   temperature = 0
   converted = 0
   loss = 0
@@ -46,6 +49,7 @@ const perimeter = [
 
 export class Surface {
   ignition = 0
+  warmed = 0
   conversion = 0
   loss = 0
   breakIndex = -1
@@ -57,6 +61,7 @@ export class Surface {
   geometry = new T.BufferGeometry()
   cells: Cell[] = []
   emitters: Cell[] = []
+  underside: Cell[] = []
   private sides: number
   private bands: number
   private positions: T.BufferAttribute
@@ -86,13 +91,15 @@ export class Surface {
         .map((s) => ({ ...s, start: s.start - begin, end: s.end - begin }))
       this.starter = parent.starter
       this.ignition = parent.ignition
+      this.warmed = parent.warmed
       this.cells = parent.cells.slice(begin * this.sides, finish * this.sides)
       for (const [index, c] of this.cells.entries()) {
         c.index = index
         c.center.x -= offset
         c.corners = c.corners.map((p) => new V(p.x - offset, p.y, p.z))
       }
-      this.emitters = parent.emitters.filter((c) => this.cells.includes(c))
+      this.previous = parent.emitters.filter((c) => this.cells.includes(c))
+      this.selectEmitters()
       this.settleTime = 1.2
       this.measure(0)
     } else {
@@ -234,6 +241,7 @@ export class Surface {
     c.world.applyQuaternion(this.rotation).add(this.origin)
   }
   advance(dt: number, gas: Gas) {
+    this.warmed = clamp(this.warmed + (dt * (gas.bedHeat ?? 0)) / 18)
     const cells = this.cells,
       sides = this.sides
     for (const c of cells) {
@@ -243,6 +251,9 @@ export class Surface {
       // Integrate exposure just outside the receding face, with faster
       // conduction along fibers than around the circumference.
       const flux = gas.sample(p.x + n.x * 0.047, p.y + n.y * 0.047, p.z + n.z * 0.047)
+      // Only flame at the outside of this face can scorch it. Average over
+      // the flicker, then let the contact fade as the wood rolls away.
+      c.contact += (ramp(flux, 0.14, 0.51) - c.contact) * (1 - Math.exp(-dt / 0.8))
       const j = k % sides
       const t = c.temperature
       const along = (cells[k - sides]?.temperature ?? t) + (cells[k + sides]?.temperature ?? t) - 2 * t
@@ -250,11 +261,14 @@ export class Surface {
         cells[k + (j === 0 ? sides - 1 : -1)].temperature +
         cells[k + (j === sides - 1 ? 1 - sides : 1)].temperature -
         2 * t
-      // Radiant heat reaches shaded faces more slowly than direct exposure.
-      // Once pyrolysis starts, its local heat keeps propagating into the grain.
+      // Indirect heat can warm a shaded face without igniting it.
       const distance = (p.x + 0.31) ** 2 + (p.y - 0.38) ** 2 + p.z ** 2
-      const bed = (gas.bedHeat ?? 0) * (0.052 + 0.147 / (1 + distance * 3.3))
-      const reaction = ramp(t, 0.28, 0.63) * ramp(c.converted, 0.012, 0.12) * (1 - 0.66 * c.loss)
+      const bed = (gas.bedHeat ?? 0) * (0.021 + 0.052 / (1 + distance * 3.3))
+      const reaction =
+        ramp(t, 0.28, 0.63) *
+        ramp(c.converted, 0.012, 0.12) *
+        (1 - 0.66 * c.loss) *
+        ramp(c.contact, 0.025, 0.27)
       const influx = 1.48 * flux + 0.11 * c.incident + bed + 0.23 * reaction
       const cooling = 0.099 + 0.068 * c.loss
       c.next = clamp(
@@ -265,26 +279,33 @@ export class Surface {
     this.emitters = []
     for (const c of cells) {
       const t = (c.temperature = c.next)
+      const exposure = ramp(c.contact, 0.095, 0.46)
       const rate =
-        (ramp(t, 0.315, 0.79) + 0.12 * ramp(c.converted, 0.2, 0.9) * ramp(t, 0.29, 0.45)) / c.density
+        (exposure * (ramp(t, 0.315, 0.79) + 0.12 * ramp(c.converted, 0.2, 0.9) * ramp(t, 0.29, 0.45))) /
+        c.density
       c.converted = clamp(c.converted + dt * rate * 0.027)
       c.loss = clamp(
-        c.loss + dt * rate * ramp(c.converted, 0.27, 0.87) * 0.0085 * Math.min(1.4, 0.175 / this.radius),
+        c.loss + dt * rate * ramp(c.converted, 0.27, 0.87) * 0.0105 * Math.min(1.4, 0.175 / this.radius),
       )
       const erosion = 1 - 0.092 * c.converted - c.loss * (0.295 + 0.074 * Math.sin(c.phase))
       const flake = ramp(c.loss, c.fracture - 0.015, c.fracture + 0.035)
       c.remaining = erosion * (1 - flake * (0.257 + 0.088 * Math.sin(c.phase)))
       // Volatiles peak after ignition. Depleted charcoal still glows, but
       // can no longer feed a tall flame.
-      c.flame = ramp(t, 0.49, 0.82) * ramp(c.converted, 0.07, 0.29) * (1 - ramp(c.loss, 0.08, 0.68))
+      c.flame =
+        exposure * ramp(t, 0.49, 0.82) * ramp(c.converted, 0.07, 0.29) * (1 - ramp(c.loss, 0.08, 0.68))
       this.locate(c)
       c.shed = c.loss > c.fracture
     }
     this.measure(dt)
+    this.selectEmitters()
+    this.rebuild()
+  }
+  private selectEmitters() {
     // Merge nearby gas outlets. Keep at most two separated sources per log.
     for (let pass = 0; pass < 2; pass++) {
       let strongest: Cell | undefined
-      for (const c of cells) {
+      for (const c of this.cells) {
         if (c.flame < 0.08 || (pass === 1 && c.world.distanceToSquared(this.emitters[0].world) < 0.37))
           continue
         if (!strongest || this.score(c) > this.score(strongest)) strongest = c
@@ -292,33 +313,53 @@ export class Surface {
       if (!strongest) break
       this.emitters.push(strongest)
     }
-    this.rebuild()
   }
   // A local failure needs a weakened ring and some loss in the wood
   // immediately around it. Intact ends elsewhere do not delay the break.
   private measure(dt: number) {
     this.settleTime = Math.max(0, this.settleTime - dt)
     this.breakIndex = -1
+    this.underside.length = 0
     let converted = 0,
       loss = 0,
       lit = 0,
       worst = 0
     for (const [index, s] of this.sections.entries()) {
+      let lowest: Cell | undefined
+      let low = Infinity
       let peak = 0,
         total = 0
       for (let ring = s.start; ring < s.end; ring++) {
-        let damage = 0
+        let damage = 0,
+          deepest = 0
         for (let j = 0; j < this.sides; j++) {
           const c = this.cells[ring * this.sides + j]
+          // A flame follows a notch into the receding underside. Rank by
+          // the original face so erosion alone doesn't move the flame to
+          // the next patch. Rolling the wood still exposes a different side.
+          const height =
+            c.world.y + c.normal.y * (0.047 + this.radius * (1 - c.remaining)) - 0.026 * c.contact
+          if (height < low && Math.abs(c.world.x) < 2.44 && Math.abs(c.world.z) < 1.68) {
+            low = height
+            lowest = c
+          }
           if (c.temperature > 0.5 && c.converted > 0.072) lit++
           converted += c.converted
           loss += c.loss
-          damage += c.loss
+          damage += c.loss * c.loss
+          deepest = Math.max(deepest, c.loss)
         }
-        total += damage / this.sides
-        peak = Math.max(peak, damage / this.sides)
+        // A deep notch can sever the load-bearing fibers from one side
+        // while the bark opposite it is still intact.
+        const notch = Math.max(
+          0.57 * Math.sqrt(damage / this.sides) + 0.43 * deepest,
+          0.93 * deepest ** 4,
+        )
+        total += notch
+        peak = Math.max(peak, notch)
       }
       const failure = 0.65 * peak + (0.35 * total) / (s.end - s.start) - s.strength
+      if (lowest) this.underside.push(lowest)
       if (!this.settleTime && failure > worst) {
         worst = failure
         this.breakIndex = index
@@ -340,6 +381,18 @@ export class Surface {
   }
   private rebuild() {
     const size = this.length / this.bands
+    // Soften the burn front along the fibers first. Keep the actual heat
+    // localized, and clamp to the new ends after each fracture.
+    const { cells, sides } = this
+    for (const c of cells) {
+      const left = cells[c.index - sides] ?? c
+      const right = cells[c.index + sides] ?? c
+      c.shade.set(
+        c.temperature * ramp(c.contact, 0.008, 0.18),
+        0.64 * c.converted + 0.18 * (left.converted + right.converted),
+        c.loss,
+      )
+    }
     for (const c of this.cells) {
       const k = c.index * 17
       const split =
@@ -351,10 +404,26 @@ export class Surface {
         end2 = c.index >= this.cells.length - this.sides
       const r = c.remaining
       const bend = c.loss * 0.133 * Math.cos(c.phase * 5)
+      const side = c.index % sides
       for (let j = 0; j < 8; j++) {
         const b = c.corners[j]
+        // The rim vertices are duplicated for the opening cracks. Give
+        // both sides of each seam the same interpolated burn values.
+        const [u, v] = perimeter[j]
+        const along = (u - 1) * sides
+        const around = ((side + v - 1 + sides) % sides) - side
+        const l = cells[c.index + along] ?? c
+        const w = cells[c.index + around]
+        const d = cells[c.index + along + around] ?? w
+        const heat = (c.shade.x + l.shade.x + w.shade.x + d.shade.x) * 0.25
+        const scorch = (c.shade.y + l.shade.y + w.shade.y + d.shade.y) * 0.25
+        const loss = (c.loss + l.loss + w.loss + d.loss) * 0.25
+        this.thermal.setXYZ(k + j, heat, scorch, loss)
+        this.thermal.setXYZ(k + 9 + j, heat, scorch, loss)
         const cap = (end1 && j <= 2) || (end2 && j >= 4 && j <= 6)
-        const lift = r * (1 + (bend * (b.x - a.x)) / size)
+        const rim = (r + l.remaining + w.remaining + d.remaining) * 0.25
+        const lift =
+          (r + (rim - r) * 0.84 * (1 - ramp(loss, 0.14, 0.56))) * (1 + (bend * (b.x - a.x)) / size)
         const x = b.x + (a.x - b.x) * cross
         const y = b.y + (a.y - b.y) * split
         const z = b.z + (a.z - b.z) * split
@@ -364,7 +433,7 @@ export class Surface {
       }
       const crown = r * (1 + 0.045 * Math.sin(c.phase) * c.converted)
       this.positions.setXYZ(k + 8, a.x, a.y * crown, a.z * crown)
-      for (let j = 0; j < 17; j++) this.thermal.setXYZ(k + j, c.temperature, c.converted, c.loss)
+      this.thermal.setXYZ(k + 8, c.shade.x, c.shade.y, c.shade.z)
     }
     this.positions.needsUpdate = this.thermal.needsUpdate = true
   }

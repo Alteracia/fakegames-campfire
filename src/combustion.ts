@@ -55,7 +55,9 @@ export class Gas {
       unspent += weight * fuel
       x += log.mesh.position.x * weight * fuel
       z += log.mesh.position.z * weight * fuel
-      if (!s.starter) fresh += weight * (1 - s.ignition) * (1 - s.conversion)
+      // Heating and drying ease the initial load even if only the underside
+      // is burning. This does not change the surface damage mask.
+      if (!s.starter) fresh += weight * (1 - s.ignition) * (1 - s.conversion) * (1 - 0.89 * s.warmed)
     }
     // Once the pile thins, keep the flame roots near the remaining fuel.
     if (unspent > 0) {
@@ -154,8 +156,10 @@ export class Gas {
           cell.incident = 0
           continue
         }
-        const d = log.radius * cell.remaining * 0.86
-        cell.incident = this.sample(p.x - n.x * d, p.y - n.y * d - 0.055, p.z - n.z * d)
+        // Sample incoming flow near the face. Sampling through the axis
+        // mirrored a single tongue onto the far side of the log.
+        const d = log.radius * cell.remaining * 0.24
+        cell.incident = this.sample(p.x - n.x * d, p.y - n.y * d - 0.065, p.z - n.z * d)
       }
     }
     for (const log of logs) {
@@ -172,6 +176,24 @@ export class Gas {
         this.stamp(x, k + 1, z, 0.117, heat * 0.94)
         this.stamp(x, k - 1, z, 0.122, heat * 0.87)
       }
+    }
+  }
+  // Small flames rise from the coals underneath settled wood. They reach
+  // the lower bark first and move with the area of fuel above the bed.
+  private bedFlames(log: Log) {
+    for (const c of log.surface.underside) {
+      const { world: p, normal: n, phase } = c
+      const x = p.x + n.x * 0.047,
+        y = p.y + n.y * 0.047,
+        z = p.z + n.z * 0.047
+      const heat = this.bedHeat * clamp((0.78 - y) / 0.26)
+      if (heat <= 0.1) continue
+      const pulse = 0.5 + 0.5 * Math.sin(phase + this.time * 0.68)
+      const k = Math.max(1, Math.floor(y * scale))
+      const power = heat * (0.69 + 0.25 * pulse)
+      this.stamp(x, k, z, 0.113, power)
+      this.stamp(x, k + 1, z, 0.094, power * 0.66)
+      this.stamp(x, k - 1, z, 0.096, power * 0.71)
     }
   }
   private generate(logs: Log[], impact: T.Vector4) {
@@ -227,7 +249,7 @@ export class Gas {
       for (const cell of log.surface.emitters) {
         const p = cell.world,
           n = cell.normal
-        const power = cell.flame * this.airflow
+        const power = cell.flame * this.airflow * (0.55 + 0.45 * clamp((p.y - 0.27) * 4 + n.y + 0.4))
         this.tongue(
           p.x + 0.065 * n.x,
           p.y - 0.058,
@@ -241,6 +263,7 @@ export class Gas {
       }
     }
     this.wrap(logs)
+    for (const log of logs) this.bedFlames(log)
     last.needsUpdate = true
   }
   advance(dt: number, logs: Log[], impact: T.Vector4) {
